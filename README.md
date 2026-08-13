@@ -1,107 +1,102 @@
+<!-- markdownlint-disable MD013 MD033 -->
+
 # cc-context
 
-See what Claude Code is carrying before the context window carries you.
+**See what Claude Code is carrying before the context window carries you.**
 
-`cc-context` launches a local Anthropic-compatible proxy, points the system `claude` process at it, and opens a live request inspector for messages, tool traffic, context composition, prompt caching, latency, errors, and optional AI review.
+[![CI](https://github.com/vectrasys/cc-context/actions/workflows/ci.yml/badge.svg)](https://github.com/vectrasys/cc-context/actions/workflows/ci.yml)
+![Node.js 20+](https://img.shields.io/badge/Node.js-20%2B-6ee7c1?style=flat-square)
+![Zero runtime dependencies](https://img.shields.io/badge/runtime_dependencies-0-71a7ff?style=flat-square)
+![MIT](https://img.shields.io/badge/license-MIT-bd9cff?style=flat-square)
 
-![cc-context live dashboard](assets/dashboard.png)
+`cc-context` launches a local Anthropic-compatible proxy, points your installed Claude Code process at it, and opens a live request inspector. Every message, tool call, context segment, cache token, response, and provider error becomes visible while the session is still running.
 
 ```bash
-npx cc-context
+npx --yes github:vectrasys/cc-context
 ```
 
-That one command:
+No global install. No config file. Your existing Claude Code authentication and provider stay in place.
 
-1. starts the proxy on `127.0.0.1:4317`;
-2. starts the dashboard on `http://127.0.0.1:4318`;
-3. sets `ANTHROPIC_BASE_URL` and cc-context session metadata for the child process;
-4. launches the `claude` executable already installed on your system.
+![Live Claude Code conversation inspector](assets/dashboard.png)
 
-The real provider remains unchanged. If your shell already has `ANTHROPIC_BASE_URL`, cc-context forwards to that URL; otherwise it uses `https://api.anthropic.com`.
+## What you get
 
-## Why
+- **Live traffic inspection** — watch requests arrive without refreshing the page.
+- **Typed conversations** — separate system prompts, user and assistant turns, thinking, tool calls, tool results, and reconstructed SSE responses.
+- **Honest context accounting** — provider-reported totals with source categories normalized to the same number, plus per-block timeline estimates.
+- **AI review on demand** — run Codex or Claude against five qualitative context metrics, cancel slow runs, and retry failed metrics independently.
+- **Visible failures** — HTTP and provider errors are terminal error states with the original type and message.
+- **Portable reports** — export the session as JSON, CSV, Markdown, or a self-contained HTML report.
 
-Claude Code requests are more than chat messages. System instructions, tool schemas, tool results, prompt-cache traffic, and previous turns all compete for the same context window. cc-context makes that invisible payload inspectable while the session is running.
+## See inside the context window
 
-The dashboard highlights:
+The Context view answers the question that token totals alone cannot: *what is occupying the window?* It separates system instructions, tool schemas, dialogue, thinking, tool calls, and tool results, then lays every captured input block out in order.
 
-- a conversation inspector for system prompts, user/assistant turns, thinking, tool calls, and tool results;
-- reconstructed assistant responses from Anthropic SSE streams;
-- estimated context composition by source;
-- a token-by-token context timeline with harness messages separated from dialogue;
-- authoritative input/output/cache usage returned by the provider;
-- static prompt and tool-schema overhead;
-- tool-call and tool-result pressure;
-- request latency, errors, stop reasons, and response IDs;
-- explainable green/yellow/red health signals;
-- live request detail without page refreshes;
-- on-demand AI analysis through the installed Codex or Claude CLI.
+![Provider-normalized context composition and timeline](assets/context-composition.png)
 
-## AI analysis
+## Review context quality with AI
 
-Open any completed request, select **AI analysis**, choose the installed harness, and click **Analyze request**. cc-context evaluates five qualitative metrics adapted from the advanced wiretap workflow:
+Choose the installed Codex or Claude CLI and run five focused checks: signal/noise, stale context pollution, delegation, response quality, and instruction quality. Two checks run in parallel with a two-minute timeout per metric. Results are cached per request and harness.
 
-- signal-to-noise ratio;
-- stale context pollution;
-- delegation ratio for expensive work;
-- response quality and degradation;
-- instruction clarity, conflicts, and redundancy.
+![AI context analysis with deterministic signals and five metrics](assets/ai-analysis.png)
 
-Analysis is explicit rather than automatic because it can consume model tokens. Two metrics run in parallel with a two-minute timeout per metric. The dashboard shows elapsed time and active checks, lets you cancel a run, and lets you retry individual failures. Successful, partial, cancelled, and failed runs remain distinct and every harness is included in JSON, CSV, Markdown, and HTML exports. The analyzer runs against the real upstream directly, so its traffic is not captured recursively.
+Runs have explicit `running`, `complete`, `partial`, `cancelled`, and `error` states. The dashboard shows elapsed time and active checks, offers cancellation while a run is active, and adds a targeted retry button to every failed metric.
 
-![cc-context AI analysis](assets/ai-analysis.png)
+## Errors are part of the trace
 
-## Usage
+Provider failures do not disappear into raw payloads or masquerade as completed requests. The sidebar, detail header, conversation, filters, and exported reports all preserve the HTTP status and provider diagnostic.
+
+![Provider rate-limit error shown in the conversation inspector](assets/provider-error.png)
+
+## Built for the side of your screen
+
+The inspector remains usable on narrow windows and mobile-sized viewports. Request filtering, detail tabs, context composition, and all four export formats stay available.
+
+<p align="center">
+  <img src="assets/mobile-dashboard.png" width="390" alt="cc-context responsive mobile dashboard">
+</p>
+
+## Quick start
+
+Requirements: Node.js 20 or newer and an authenticated `claude` executable available in `PATH`.
 
 ```bash
-# Default: proxy + dashboard + system Claude Code
-npx cc-context
+# Proxy + dashboard + system Claude Code
+npx --yes github:vectrasys/cc-context
 
 # Pick the dashboard port
-npx cc-context --admin-port 7331
+npx --yes github:vectrasys/cc-context --admin-port 7331
 
 # Forward to an Anthropic-compatible gateway
-npx cc-context --upstream https://gateway.example.com/anthropic
+npx --yes github:vectrasys/cc-context \
+  --upstream https://gateway.example.com/anthropic
 
 # Pass arguments to Claude Code after --
-npx cc-context -- --model claude-sonnet-4-5
+npx --yes github:vectrasys/cc-context -- --model claude-sonnet-4-5
 
 # Run only the proxy and dashboard
-npx cc-context --no-launch
+npx --yes github:vectrasys/cc-context --no-launch
 
 # Persist reports when Claude exits
-npx cc-context --save .cc-context/reports
+npx --yes github:vectrasys/cc-context --save .cc-context/reports
 
 # Pick the model used by the Claude analysis harness
-npx cc-context --analysis-model claude-fable-5
+npx --yes github:vectrasys/cc-context \
+  --analysis-model claude-fable-5
 ```
 
-Run `npx cc-context --help` for every option.
+Run `npx --yes github:vectrasys/cc-context --help` for every option.
 
-## Reports
+If the package is published to npm later, the shorter `npx cc-context` command will become available. Today, the GitHub command above is the supported zero-install path.
 
-The dashboard exports four formats:
+## What the command does
 
-- JSON — complete machine-readable session data;
-- CSV — one row per request for spreadsheets and notebooks;
-- Markdown — a compact review artifact for issues and pull requests;
-- HTML — a self-contained offline report with full conversation blocks, thinking, tool activity, provider errors, health signals, and findings from every AI harness.
+1. Starts the proxy on `127.0.0.1:4317`.
+2. Starts the dashboard on `http://127.0.0.1:4318`.
+3. Sets `ANTHROPIC_BASE_URL` and cc-context session metadata for the child process.
+4. Launches the `claude` executable already installed on your system.
 
-Captured request bodies can contain source code, prompts, file paths, and tool results. The proxy and dashboard bind to `127.0.0.1`, data stays in memory by default, and request headers are deliberately not recorded. Review exported files before sharing them.
-
-## Environment passed to Claude Code
-
-| Variable | Value |
-|---|---|
-| `ANTHROPIC_BASE_URL` | Local cc-context proxy origin |
-| `CC_CONTEXT_ACTIVE` | `1` |
-| `CC_CONTEXT_UPSTREAM` | Real provider URL |
-| `CC_CONTEXT_ADMIN_URL` | Dashboard origin |
-| `CC_CONTEXT_SESSION_ID` | Unique run identifier |
-
-The child inherits the rest of your environment, so existing Claude Code authentication continues to work. cc-context never stores authentication headers.
-
-## How it works
+The real provider remains unchanged. If your shell already has `ANTHROPIC_BASE_URL`, cc-context forwards to that URL; otherwise it uses `https://api.anthropic.com`.
 
 ```text
 Claude Code
@@ -109,12 +104,36 @@ Claude Code
     ▼
 cc-context proxy ───────► Anthropic or your configured gateway
     │
-    ├── local analysis
+    ├── bounded in-memory capture
+    ├── local deterministic analysis
     ├── live SSE updates
     └── dashboard + exports on 127.0.0.1:4318
 ```
 
-The proxy preserves request and streaming response bytes while collecting a bounded in-memory copy for analysis. It reconstructs the streamed message into typed content blocks without delaying the client. Captures are capped at 8 MB per side by default; forwarding continues even when analysis capture is truncated.
+The proxy preserves request and streaming response bytes while collecting a bounded copy for analysis. It reconstructs streamed messages into typed content blocks without delaying the client. Captures are capped at 8 MB per side by default; forwarding continues when the analysis copy is truncated.
+
+## Reports
+
+| Format | Best for | Includes |
+| --- | --- | --- |
+| JSON | automation and deeper analysis | complete session data and every AI harness |
+| CSV | spreadsheets and notebooks | request metrics, statuses, AI risks, and errors |
+| Markdown | issues and pull requests | compact session summary and AI findings |
+| HTML | sharing and offline review | full conversation, thinking, tool activity, errors, signals, and AI findings |
+
+Captured request bodies can contain source code, prompts, file paths, and tool results. The proxy and dashboard bind to `127.0.0.1`, data stays in memory by default, and request headers are deliberately not recorded. Review exported files before sharing them.
+
+## Environment passed to Claude Code
+
+| Variable | Value |
+| --- | --- |
+| `ANTHROPIC_BASE_URL` | Local cc-context proxy origin |
+| `CC_CONTEXT_ACTIVE` | `1` |
+| `CC_CONTEXT_UPSTREAM` | Real provider URL |
+| `CC_CONTEXT_ADMIN_URL` | Dashboard origin |
+| `CC_CONTEXT_SESSION_ID` | Unique run identifier |
+
+The child inherits the rest of your environment, so existing Claude Code authentication continues to work. cc-context never stores authentication headers.
 
 ## Programmatic API
 
@@ -124,26 +143,36 @@ The package also exports the building blocks:
 import { TrafficStore, startProxy, startAdmin } from "cc-context";
 
 const store = new TrafficStore();
-const proxy = await startProxy({ port: 4317, upstream: "https://api.anthropic.com", store });
-const admin = await startAdmin({ port: 4318, store, meta: { upstream: "https://api.anthropic.com" } });
+const proxy = await startProxy({
+  port: 4317,
+  upstream: "https://api.anthropic.com",
+  store,
+});
+const admin = await startAdmin({
+  port: 4318,
+  store,
+  meta: { upstream: "https://api.anthropic.com" },
+});
 ```
 
 ## Development
 
 ```bash
+git clone git@github.com:vectrasys/cc-context.git
+cd cc-context
 npm test
 npm run check
 npm run demo
 npm pack --dry-run
 ```
 
-Node.js 20 or newer is required. The runtime has zero third-party dependencies.
+The runtime has zero third-party dependencies.
 
 ## Scope and limitations
 
 - Timeline token counts are per-block estimates. When provider usage is available, composition categories are proportionally normalized so they sum exactly to the provider-reported input total.
 - Known 1M-context model IDs are detected automatically; unknown models conservatively use 200,000 tokens. The fallback can be changed with `--context-window`.
-- AI analysis requires the selected `codex` or `claude` executable to be installed and authenticated.
+- AI analysis requires the selected `codex` or `claude` executable to be installed and authenticated, and may consume model tokens.
 - Only traffic sent through `ANTHROPIC_BASE_URL` is visible. Unrelated Claude Code telemetry is intentionally outside scope.
 - Bedrock and Vertex provider modes use different base URL variables and are not yet wrapped automatically.
 

@@ -48,8 +48,22 @@ store.add({
 });
 
 for (const [minutes, model, status, tokens] of [[3, "claude-haiku-4-5", 200, 4210], [8, "claude-opus-4-6", 429, 86_204]]) {
-  const analysis = normalizeBreakdownToActual(analyzeRequest({ model, messages: [{ role: "user", content: "Summarize the failing test output." }] }, model.includes("4-6") ? 1_000_000 : 200_000), tokens);
-  store.add({ startedAt: new Date(Date.now() - minutes * 60_000).toISOString(), completedAt: new Date(Date.now() - minutes * 60_000 + 740).toISOString(), method: "POST", path: "/v1/messages", model, state: status >= 400 ? "error" : "complete", status, durationMs: 740, analysis: { request: analysis, signals: buildSignals(analysis, { usage: { input_tokens: tokens } }), timeline: [] }, response: { analysis: { usage: { input_tokens: tokens, output_tokens: status >= 400 ? 0 : 94 } } }, error: status >= 400 ? "rate limit" : undefined });
+  const requestBody = {
+    model,
+    stream: true,
+    system: "You are a precise debugging assistant. Base conclusions on captured evidence.",
+    messages: [{ role: "user", content: status >= 400 ? "Explain why this provider request failed." : "Summarize the failing test output." }],
+  };
+  const analysis = normalizeBreakdownToActual(analyzeRequest(requestBody, model.includes("4-6") ? 1_000_000 : 200_000), tokens);
+  const providerError = status >= 400 ? { type: "rate_limit_error", message: "Provider rate limit reached. Retry after 42 seconds." } : undefined;
+  store.add({
+    startedAt: new Date(Date.now() - minutes * 60_000).toISOString(), completedAt: new Date(Date.now() - minutes * 60_000 + 740).toISOString(),
+    method: "POST", path: "/v1/messages", model, state: status >= 400 ? "error" : "complete", status, durationMs: 740,
+    request: { contentType: "application/json", body: requestBody, truncated: false },
+    analysis: { request: analysis, signals: buildSignals(analysis, { usage: { input_tokens: tokens } }), timeline: buildTimeline(requestBody) },
+    response: { contentType: status >= 400 ? "application/json" : "text/event-stream", analysis: { usage: { input_tokens: tokens, output_tokens: status >= 400 ? 0 : 94 }, error: providerError } },
+    error: providerError?.message,
+  });
 }
 
 // Keep the feature-rich request at the top of the newest-first sidebar.

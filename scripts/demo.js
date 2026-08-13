@@ -1,6 +1,6 @@
 import { TrafficStore } from "../src/store.js";
 import { startAdmin } from "../src/admin.js";
-import { analyzeRequest, buildSignals } from "../src/analyzer.js";
+import { analyzeRequest, buildSignals, normalizeBreakdownToActual } from "../src/analyzer.js";
 import { buildTimeline } from "../src/context.js";
 
 const store = new TrafficStore({ sessionId: "demo-session" });
@@ -30,9 +30,7 @@ const responseMessage = {
   usage: { input_tokens: 624, cache_read_input_tokens: 18_420, cache_creation_input_tokens: 0, output_tokens: 286 },
   content: [{ type: "text", text: "Implemented `GET /health` and added a request-level test. The endpoint returns `{ status: \"ok\" }`; the full suite passes." }],
 };
-const requestAnalysis = analyzeRequest(body, 200_000);
-requestAnalysis.actualInputTokens = 19_044;
-requestAnalysis.utilization = 19_044 / requestAnalysis.contextWindow;
+const requestAnalysis = normalizeBreakdownToActual(analyzeRequest(body, 200_000), 19_044);
 const responseAnalysis = { message: responseMessage, usage: responseMessage.usage, stopReason: responseMessage.stop_reason, responseId: responseMessage.id, eventCount: 14, outputPreview: responseMessage.content[0].text };
 store.add({
   startedAt: new Date(Date.now() - 48_000).toISOString(), completedAt: new Date(Date.now() - 46_736).toISOString(),
@@ -50,9 +48,7 @@ store.add({
 });
 
 for (const [minutes, model, status, tokens] of [[3, "claude-haiku-4-5", 200, 4210], [8, "claude-opus-4-6", 429, 86_204]]) {
-  const analysis = analyzeRequest({ model, messages: [{ role: "user", content: "Summarize the failing test output." }] }, model.includes("4-6") ? 1_000_000 : 200_000);
-  analysis.actualInputTokens = tokens;
-  analysis.utilization = tokens / analysis.contextWindow;
+  const analysis = normalizeBreakdownToActual(analyzeRequest({ model, messages: [{ role: "user", content: "Summarize the failing test output." }] }, model.includes("4-6") ? 1_000_000 : 200_000), tokens);
   store.add({ startedAt: new Date(Date.now() - minutes * 60_000).toISOString(), completedAt: new Date(Date.now() - minutes * 60_000 + 740).toISOString(), method: "POST", path: "/v1/messages", model, state: status >= 400 ? "error" : "complete", status, durationMs: 740, analysis: { request: analysis, signals: buildSignals(analysis, { usage: { input_tokens: tokens } }), timeline: [] }, response: { analysis: { usage: { input_tokens: tokens, output_tokens: status >= 400 ? 0 : 94 } } }, error: status >= 400 ? "rate limit" : undefined });
 }
 

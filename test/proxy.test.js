@@ -45,3 +45,29 @@ test("forwards streaming Messages API traffic and records analysis", async (t) =
   assert.equal(record.response.analysis.usage.output_tokens, 3);
   assert.equal(store.summary().requests, 1);
 });
+
+test("records provider HTTP errors as failed requests", async (t) => {
+  const upstream = http.createServer((_request, response) => {
+    response.writeHead(400, { "content-type": "application/json" });
+    response.end(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: "Unknown model" } }));
+  });
+  const upstreamPort = await listen(upstream);
+  const store = new TrafficStore();
+  const proxy = await startProxy({ port: 0, upstream: `http://127.0.0.1:${upstreamPort}`, store });
+  t.after(async () => {
+    await proxy.close();
+    await new Promise((resolve) => upstream.close(resolve));
+  });
+  const response = await fetch(`${proxy.origin}/v1/messages`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model: "missing", messages: [{ role: "user", content: "hello" }] }),
+  });
+  assert.equal(response.status, 400);
+  await response.text();
+  await new Promise((resolve) => setImmediate(resolve));
+  const [record] = store.list();
+  assert.equal(record.state, "error");
+  assert.equal(record.error, "Unknown model");
+  assert.equal(record.response.analysis.error.type, "invalid_request_error");
+  assert.equal(store.summary().errors, 1);
+});

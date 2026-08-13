@@ -58,6 +58,7 @@ function readJson(request, limit = 64 * 1024) {
 export async function startAdmin({ port = 4318, host = "127.0.0.1", store, meta = {}, aiOptions = {}, aiMetricRunner = analyzeMetric }) {
   if (!store) throw new Error("startAdmin requires a traffic store");
   const clients = new Set();
+  const jobs = new Map();
   const notify = (event) => {
     const data = `data: ${JSON.stringify({ type: event.type, id: event.record?.id })}\n\n`;
     for (const client of clients) client.write(data);
@@ -113,39 +114,84 @@ export async function startAdmin({ port = 4318, host = "127.0.0.1", store, meta 
         return;
       }
       const current = record.aiAnalyses?.[harness];
-      if (current?.status === "running") {
+      const jobKey = `${record.id}:${harness}`;
+      if (jobs.has(jobKey) || current?.status === "running") {
         send(response, 202, JSON.stringify(current));
         return;
       }
-      if (current?.status === "complete" && !body.force) {
+      const metricId = body.metricId == null ? undefined : Number(body.metricId);
+      if (metricId != null && !AI_METRICS[metricId]) {
+        send(response, 400, JSON.stringify({ error: "unknown AI metric" }));
+        return;
+      }
+      if (current?.status === "complete" && !body.force && metricId == null) {
         send(response, 200, JSON.stringify(current));
         return;
       }
+      const metricIds = metricId == null ? Object.keys(AI_METRICS).map(Number) : [metricId];
+      const controller = new AbortController();
+      const metrics = metricId == null ? {} : { ...(current?.metrics || {}) };
       const analysis = {
         harness,
         status: "running",
-        completed: 0,
+        completed: Object.keys(metrics).filter((id) => !metrics[id]?.error).length,
         total: Object.keys(AI_METRICS).length,
-        metrics: {},
+        runCompleted: 0,
+        runTotal: metricIds.length,
+        active: [],
+        metrics,
         startedAt: new Date().toISOString(),
       };
-      store.update(record.id, { aiAnalyses: { ...(record.aiAnalyses || {}), [harness]: analysis } });
+      const persist = () => {
+        const owner = jobs.get(jobKey);
+        if (owner && owner.controller !== controller) return;
+        store.update(record.id, { aiAnalyses: { ...(store.get(record.id)?.aiAnalyses || {}), [harness]: { ...analysis, metrics: { ...analysis.metrics } } } });
+      };
+      jobs.set(jobKey, { controller });
+      persist();
       void analyzeRecord(record, {
         ...aiOptions,
         harness,
         runner: aiMetricRunner,
+        metricIds,
+        signal: controller.signal,
         onProgress(progress) {
-          Object.assign(analysis, progress);
-          store.update(record.id, { aiAnalyses: { ...(record.aiAnalyses || {}), [harness]: { ...analysis } } });
+          Object.assign(analysis.metrics, progress.metrics);
+          analysis.runCompleted = progress.completed;
+          analysis.active = progress.active;
+          analysis.completed = Object.values(analysis.metrics).filter((item) => !item.error).length;
+          persist();
         },
-      }).then((metrics) => {
-        Object.assign(analysis, { status: "complete", metrics, completedAt: new Date().toISOString() });
-        store.update(record.id, { aiAnalyses: { ...(record.aiAnalyses || {}), [harness]: { ...analysis } } });
+      }).then((newMetrics) => {
+        Object.assign(analysis.metrics, newMetrics);
+        const failed = Object.values(analysis.metrics).filter((item) => item.error).length;
+        Object.assign(analysis, {
+          status: failed ? "partial" : "complete",
+          failed,
+          completed: Object.values(analysis.metrics).filter((item) => !item.error).length,
+          active: [],
+          completedAt: new Date().toISOString(),
+        });
+        persist();
       }).catch((error) => {
-        Object.assign(analysis, { status: "error", error: error.message, completedAt: new Date().toISOString() });
-        store.update(record.id, { aiAnalyses: { ...(record.aiAnalyses || {}), [harness]: { ...analysis } } });
+        Object.assign(analysis, { status: controller.signal.aborted ? "cancelled" : "error", error: error.message, active: [], completedAt: new Date().toISOString() });
+        persist();
+      }).finally(() => {
+        if (jobs.get(jobKey)?.controller === controller) jobs.delete(jobKey);
       });
       send(response, 202, JSON.stringify(analysis));
+      return;
+    }
+    const cancelMatch = url.pathname.match(/^\/api\/requests\/([^/]+)\/analyze\/([^/]+)$/);
+    if (request.method === "DELETE" && cancelMatch) {
+      const harness = decodeURIComponent(cancelMatch[2]);
+      const job = jobs.get(`${cancelMatch[1]}:${harness}`);
+      if (!job) {
+        send(response, 404, JSON.stringify({ error: "analysis is not running" }));
+        return;
+      }
+      job.controller.abort(new Error("Analysis cancelled by user"));
+      send(response, 202, JSON.stringify({ status: "cancelling" }));
       return;
     }
     if (request.method === "GET" && url.pathname === "/api/stream") {
@@ -160,6 +206,7 @@ export async function startAdmin({ port = 4318, host = "127.0.0.1", store, meta 
       return;
     }
     if (request.method === "DELETE" && url.pathname === "/api/requests") {
+      for (const job of jobs.values()) job.controller.abort(new Error("Analysis cancelled because requests were cleared"));
       store.clear();
       send(response, 204, "");
       return;
@@ -200,6 +247,7 @@ export async function startAdmin({ port = 4318, host = "127.0.0.1", store, meta 
     port: actualPort,
     origin: `http://${host}:${actualPort}`,
     close: () => new Promise((resolve, reject) => {
+      for (const job of jobs.values()) job.controller.abort(new Error("Analysis cancelled because the server stopped"));
       store.off("change", notify);
       for (const client of clients) client.end();
       server.close((error) => (error ? reject(error) : resolve()));

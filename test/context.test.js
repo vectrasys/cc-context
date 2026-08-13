@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { analyzeRequest } from "../src/analyzer.js";
+import { analyzeRequest, normalizeBreakdownToActual } from "../src/analyzer.js";
 import { buildAnalysisTranscript, buildTimeline, modelContextWindow } from "../src/context.js";
 
 test("builds an authoritative, bounded AI transcript", () => {
@@ -25,5 +25,16 @@ test("builds an authoritative, bounded AI transcript", () => {
   assert.match(transcript, /chars trimmed from the middle/);
   assert.ok(transcript.length < 1400);
   assert.ok(buildTimeline(body, record.response.analysis.message).some((entry) => entry.type === "tool_result"));
+  assert.ok(!buildTimeline(body, record.response.analysis.message).some((entry) => entry.type === "response"));
   assert.equal(modelContextWindow("claude-opus-4-6"), 1_000_000);
+});
+
+test("uses one authoritative total in the AI transcript", () => {
+  const body = { system: "rules", messages: [{ role: "user", content: "hello" }] };
+  const analysis = normalizeBreakdownToActual(analyzeRequest(body), 38);
+  const transcript = buildAnalysisTranscript({ request: { body }, analysis: { request: analysis } });
+  const staticTokens = analysis.breakdown.filter((item) => ["system", "tools"].includes(item.key)).reduce((sum, item) => sum + item.tokens, 0);
+  assert.match(transcript, /total context in this request: 38 tokens/);
+  assert.match(transcript, new RegExp(`dynamic context .*: ${38 - staticTokens} tokens`));
+  assert.equal(analysis.breakdown.reduce((sum, item) => sum + item.tokens, 0), 38);
 });

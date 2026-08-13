@@ -1,4 +1,4 @@
-import { estimateTokens } from "./analyzer.js";
+import { estimateBlockTokens, estimateTokens } from "./analyzer.js";
 
 const MODEL_LIMITS = [
   ["claude-fable-5", 1_000_000], ["claude-mythos", 1_000_000], ["claude-opus-5", 1_000_000],
@@ -17,20 +17,10 @@ export function contentBlocks(content) {
 }
 
 export function blockTokens(block) {
-  if (!block) return 0;
-  if (block.type === "image") return 1600;
-  if (block.type === "tool_result" && Array.isArray(block.content)) {
-    return block.content.reduce((sum, nested) => sum + blockTokens(nested), 0);
-  }
-  if (block.type === "tool_result") return estimateTokens(block.content);
-  if (block.type === "tool_use" || block.type === "server_tool_use") {
-    return estimateTokens(block.name) + estimateTokens(block.input);
-  }
-  if (block.type === "thinking" || block.type === "redacted_thinking") return estimateTokens(block.thinking);
-  return estimateTokens(block.text ?? block.content ?? block);
+  return estimateBlockTokens(block);
 }
 
-export function buildTimeline(body, responseMessage) {
+export function buildTimeline(body) {
   if (!body || typeof body !== "object") return [];
   const entries = [];
   const push = (type, label, tokens, messageIndex, block) => {
@@ -51,10 +41,6 @@ export function buildTimeline(body, responseMessage) {
           : block.text || block.name || message.role;
       push(type, type === "tool_use" ? `Tool call · ${block.name}` : String(preview).replace(/\s+/g, " ").slice(0, 72), blockTokens(block), messageIndex, block);
     }
-  }
-  for (const block of contentBlocks(responseMessage?.content)) {
-    const label = block.type === "tool_use" ? `Response tool call · ${block.name}` : "Response";
-    push("response", label, blockTokens(block), -1, block);
   }
   return entries;
 }
@@ -92,14 +78,16 @@ export function buildAnalysisTranscript(record, budget = 600_000) {
   const response = record.response?.analysis?.message;
   const categories = analysis.breakdown || [];
   const staticTokens = categories.filter((item) => ["system", "tools"].includes(item.key)).reduce((sum, item) => sum + item.tokens, 0);
-  const dynamicTokens = Math.max(0, (analysis.estimatedInputTokens || 0) - staticTokens);
+  const totalTokens = analysis.actualInputTokens || analysis.estimatedInputTokens || 0;
+  const dynamicTokens = Math.max(0, totalTokens - staticTokens);
   const header = [
     "[CONTEXT SIZE — authoritative, use these numbers]",
-    `total context in this request: ${analysis.actualInputTokens || analysis.estimatedInputTokens || 0} tokens (model window ${analysis.contextWindow || 0})`,
+    `total context in this request: ${totalTokens} tokens (model window ${analysis.contextWindow || 0})`,
     `static overhead (system prompt + tool definitions): ${staticTokens} tokens`,
     `dynamic context (messages, tool calls, tool results, thinking): ${dynamicTokens} tokens`,
     `assistant response for this turn (output, not input): ${response?.usage?.output_tokens || 0} tokens`,
     `breakdown: ${categories.map((item) => `${item.label.toLowerCase()} ${item.tokens}`).join(", ")}`,
+    analysis.breakdownNormalized ? "category allocation is proportionally normalized from per-block payload estimates to provider usage" : "category allocation is estimated from the captured payload",
     "Use these totals rather than the transcript length for ratios and densities.",
   ].join("\n");
   const blocks = [];

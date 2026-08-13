@@ -1,6 +1,6 @@
 import http from "node:http";
 import https from "node:https";
-import { analyzeRequest, analyzeResponse, buildSignals, safeParseJson } from "./analyzer.js";
+import { analyzeRequest, analyzeResponse, buildSignals, normalizeBreakdownToActual, safeParseJson } from "./analyzer.js";
 import { buildTimeline, modelContextWindow } from "./context.js";
 
 const HOP_BY_HOP = new Set([
@@ -103,19 +103,20 @@ export async function startProxy({
           clientResponse.end();
           const responseBuffer = Buffer.concat(responseChunks);
           const responseAnalysis = analyzeResponse(responseBuffer.toString("utf8"), contentType);
-          const requestAnalysis = store.get(record.id)?.analysis?.request || analyzeRequest(undefined, contextWindow);
+          let requestAnalysis = store.get(record.id)?.analysis?.request || analyzeRequest(undefined, contextWindow);
           const usage = responseAnalysis.usage || {};
           const actualInputTokens = (usage.input_tokens || 0) + (usage.cache_read_input_tokens || 0) + (usage.cache_creation_input_tokens || 0);
-          if (actualInputTokens) {
-            requestAnalysis.actualInputTokens = actualInputTokens;
-            requestAnalysis.utilization = actualInputTokens / requestAnalysis.contextWindow;
-          }
+          if (actualInputTokens) requestAnalysis = normalizeBreakdownToActual(requestAnalysis, actualInputTokens);
           const requestBody = store.get(record.id)?.request?.body;
           const completedAt = Date.now();
+          const status = upstreamResponse.statusCode || 502;
+          const failed = status >= 400 || Boolean(responseAnalysis.error);
+          const providerError = responseAnalysis.error?.message || (failed ? `Provider returned HTTP ${status}` : undefined);
           store.update(record.id, {
             completedAt: new Date(completedAt).toISOString(),
             durationMs: completedAt - started,
-            state: "complete",
+            state: failed ? "error" : "complete",
+            error: providerError,
             responseBytes: responseCapture.total,
             response: {
               contentType,

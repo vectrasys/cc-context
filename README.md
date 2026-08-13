@@ -47,7 +47,7 @@ Open any completed request, select **AI analysis**, choose the installed harness
 - response quality and degradation;
 - instruction clarity, conflicts, and redundancy.
 
-Analysis is explicit rather than automatic because it can consume model tokens. Progress streams into the dashboard, results are cached per request and harness, and completed findings are included in JSON, CSV, Markdown, and HTML exports. The analyzer runs against the real upstream directly, so its traffic is not captured recursively.
+Analysis is explicit rather than automatic because it can consume model tokens. Two metrics run in parallel with a two-minute timeout per metric. The dashboard shows elapsed time and active checks, lets you cancel a run, and lets you retry individual failures. Successful, partial, cancelled, and failed runs remain distinct and every harness is included in JSON, CSV, Markdown, and HTML exports. The analyzer runs against the real upstream directly, so its traffic is not captured recursively.
 
 ![cc-context AI analysis](assets/ai-analysis.png)
 
@@ -85,7 +85,7 @@ The dashboard exports four formats:
 - JSON — complete machine-readable session data;
 - CSV — one row per request for spreadsheets and notebooks;
 - Markdown — a compact review artifact for issues and pull requests;
-- HTML — a self-contained offline report with responses, health signals, and AI findings.
+- HTML — a self-contained offline report with full conversation blocks, thinking, tool activity, provider errors, health signals, and findings from every AI harness.
 
 Captured request bodies can contain source code, prompts, file paths, and tool results. The proxy and dashboard bind to `127.0.0.1`, data stays in memory by default, and request headers are deliberately not recorded. Review exported files before sharing them.
 
@@ -141,7 +141,7 @@ Node.js 20 or newer is required. The runtime has zero third-party dependencies.
 
 ## Scope and limitations
 
-- Token counts shown before a response are estimates; provider-reported usage replaces them when available.
+- Timeline token counts are per-block estimates. When provider usage is available, composition categories are proportionally normalized so they sum exactly to the provider-reported input total.
 - Known 1M-context model IDs are detected automatically; unknown models conservatively use 200,000 tokens. The fallback can be changed with `--context-window`.
 - AI analysis requires the selected `codex` or `claude` executable to be installed and authenticated.
 - Only traffic sent through `ANTHROPIC_BASE_URL` is visible. Unrelated Claude Code telemetry is intentionally outside scope.

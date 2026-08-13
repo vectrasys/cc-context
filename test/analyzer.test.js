@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { analyzeRequest, analyzeResponse, buildSignals } from "../src/analyzer.js";
+import { analyzeRequest, analyzeResponse, buildSignals, normalizeBreakdownToActual } from "../src/analyzer.js";
 
 test("analyzes Anthropic request context composition", () => {
   const analysis = analyzeRequest({
@@ -20,6 +20,22 @@ test("analyzes Anthropic request context composition", () => {
   assert.equal(analysis.toolCalls, 1);
   assert.equal(analysis.toolResults, 1);
   assert.ok(analysis.estimatedInputTokens > 0);
+  assert.equal(analysis.breakdown.reduce((sum, item) => sum + item.tokens, 0), analysis.estimatedInputTokens);
+});
+
+test("normalizes context categories exactly to provider usage", () => {
+  const estimated = analyzeRequest({
+    system: "rules",
+    tools: [{ name: "read", input_schema: { type: "object" } }],
+    messages: [{ role: "user", content: "hello" }, { role: "assistant", content: [{ type: "thinking", thinking: "hmm" }] }],
+  });
+  const actual = normalizeBreakdownToActual(estimated, 3);
+  assert.equal(actual.actualInputTokens, 3);
+  assert.equal(actual.breakdown.reduce((sum, item) => sum + item.tokens, 0), 3);
+  assert.ok(actual.breakdown.every((item) => item.tokens >= 0));
+  assert.equal(actual.breakdownNormalized, true);
+  const unclassified = normalizeBreakdownToActual(analyzeRequest(undefined), 12);
+  assert.equal(unclassified.breakdown.reduce((sum, item) => sum + item.tokens, 0), 12);
 });
 
 test("extracts usage and text from an SSE response", () => {
@@ -35,6 +51,11 @@ test("extracts usage and text from an SSE response", () => {
   assert.equal(response.usage.output_tokens, 7);
   assert.equal(response.outputPreview, "Hello");
   assert.equal(response.stopReason, "end_turn");
+});
+
+test("extracts structured provider errors", () => {
+  const response = analyzeResponse(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: "Bad model" } }), "application/json");
+  assert.deepEqual(response.error, { type: "invalid_request_error", message: "Bad model" });
 });
 
 test("builds explainable health signals", () => {

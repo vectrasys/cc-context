@@ -60,12 +60,28 @@ export const AI_METRICS = {
   },
 };
 
-function runCli(bin, args, stdin, env) {
+function diagnostic(error, stdout, stderr, bin, timeoutMs) {
+  if (error?.name === "AbortError") return `${bin} analysis cancelled`;
+  if (error?.killed && error?.signal === "SIGTERM") return `${bin} analysis timed out after ${Math.round(timeoutMs / 1000)}s`;
+  const raw = String(stderr || stdout || error?.message || "unknown error").trim();
+  let detail = raw;
+  try {
+    const envelope = JSON.parse(raw);
+    detail = envelope.result || envelope.error?.message || envelope.message || raw;
+    if (envelope.api_error_status) detail += ` (HTTP ${envelope.api_error_status})`;
+  } catch {
+    detail = raw.slice(-1200);
+  }
+  const code = error?.code && error.code !== "ENOENT" ? ` (exit ${error.code})` : "";
+  return `${bin} analyzer failed${code}: ${detail}`;
+}
+
+export function runCli(bin, args, stdin, env, { signal, timeoutMs = 120_000 } = {}) {
   return new Promise((resolve, reject) => {
-    const child = execFile(bin, args, { env, maxBuffer: 64 * 1024 * 1024, timeout: 10 * 60_000 }, (error, stdout, stderr) => {
+    const child = execFile(bin, args, { env, maxBuffer: 64 * 1024 * 1024, timeout: timeoutMs, signal }, (error, stdout, stderr) => {
       if (!error) return resolve(stdout);
       if (error.code === "ENOENT") return reject(new Error(`${bin} CLI was not found in PATH`));
-      reject(new Error(String(stderr || error.message).trim()));
+      reject(new Error(diagnostic(error, stdout, stderr, bin, timeoutMs)));
     });
     child.stdin?.end(stdin);
   });
@@ -92,7 +108,7 @@ async function withClaude(metric, transcript, options) {
   const raw = await runCli(options.claudeBin || "claude", [
     "-p", "--model", options.claudeModel || "claude-fable-5", "--output-format", "json",
     "--system-prompt", "You are a context analysis engine. Reply with one JSON object and no markdown.",
-  ], prompt, analyzerEnvironment(options.upstream));
+  ], prompt, analyzerEnvironment(options.upstream), options);
   const envelope = JSON.parse(raw);
   if (envelope.is_error) throw new Error(String(envelope.result || "Claude analyzer failed"));
   return extractJson(envelope.result || "");
@@ -105,7 +121,7 @@ async function withCodex(metric, transcript, options) {
     await writeFile(schemaPath, JSON.stringify(metric.schema));
     const raw = await runCli(options.codexBin || "codex", [
       "exec", "--json", "--skip-git-repo-check", "-s", "read-only", "-c", "mcp_servers={}", "--output-schema", schemaPath, "-",
-    ], `${metric.prompt}\n\n<transcript>\n${transcript}\n</transcript>`, analyzerEnvironment(options.upstream));
+    ], `${metric.prompt}\n\n<transcript>\n${transcript}\n</transcript>`, analyzerEnvironment(options.upstream), options);
     let message;
     for (const line of raw.split("\n")) {
       try {
@@ -157,19 +173,44 @@ export function normalizeMetric(metricId, raw, record) {
   };
 }
 
-export async function analyzeRecord(record, { harness = "codex", onProgress = () => {}, runner = analyzeMetric, ...options } = {}) {
+export async function analyzeRecord(record, {
+  harness = "codex",
+  onProgress = () => {},
+  runner = analyzeMetric,
+  metricIds = Object.keys(AI_METRICS).map(Number),
+  concurrency = 2,
+  signal,
+  ...options
+} = {}) {
   if (!["codex", "claude"].includes(harness)) throw new Error(`Unsupported harness: ${harness}`);
   const transcript = buildAnalysisTranscript(record);
-  const ids = Object.keys(AI_METRICS).map(Number);
+  const ids = metricIds.map(Number);
+  for (const metricId of ids) if (!AI_METRICS[metricId]) throw new Error(`Unknown AI metric: ${metricId}`);
   const metrics = {};
-  for (const [index, metricId] of ids.entries()) {
-    try {
-      const raw = await runner(metricId, transcript, harness, options);
-      metrics[metricId] = normalizeMetric(metricId, raw, record);
-    } catch (error) {
-      metrics[metricId] = { metricId, name: AI_METRICS[metricId].name, zone: "neutral", error: error.message };
+  const active = new Set();
+  let next = 0;
+  let completed = 0;
+  const progress = () => onProgress({ completed, total: ids.length, active: [...active], metrics: { ...metrics } });
+  const worker = async () => {
+    while (next < ids.length) {
+      if (signal?.aborted) throw signal.reason || new Error("Analysis cancelled");
+      const metricId = ids[next];
+      next += 1;
+      active.add(metricId);
+      await progress();
+      try {
+        const raw = await runner(metricId, transcript, harness, { ...options, signal });
+        metrics[metricId] = normalizeMetric(metricId, raw, record);
+      } catch (error) {
+        if (signal?.aborted) throw signal.reason || new Error("Analysis cancelled");
+        metrics[metricId] = { metricId, name: AI_METRICS[metricId].name, zone: "neutral", error: error.message };
+      } finally {
+        active.delete(metricId);
+      }
+      completed += 1;
+      await progress();
     }
-    await onProgress({ completed: index + 1, total: ids.length, metrics });
-  }
+  };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(Number(concurrency) || 1, ids.length)) }, worker));
   return metrics;
 }

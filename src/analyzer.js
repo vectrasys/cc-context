@@ -19,8 +19,24 @@ export function blocks(content) {
   return Array.isArray(content) ? content : content ? [content] : [];
 }
 
+export function estimateBlockTokens(block) {
+  if (!block) return 0;
+  if (block.type === "image") return 1600;
+  if (block.type === "tool_result" && Array.isArray(block.content)) {
+    return block.content.reduce((sum, nested) => sum + estimateBlockTokens(nested), 0);
+  }
+  if (block.type === "tool_result") return estimateTokens(block.content);
+  if (block.type === "tool_use" || block.type === "server_tool_use") {
+    return estimateTokens(block.name) + estimateTokens(block.input);
+  }
+  if (block.type === "thinking" || block.type === "redacted_thinking") {
+    return estimateTokens(block.thinking);
+  }
+  return estimateTokens(block.text ?? block.content ?? block);
+}
+
 function contentTokens(content) {
-  return blocks(content).reduce((total, block) => total + estimateTokens(block), 0);
+  return blocks(content).reduce((total, block) => total + estimateBlockTokens(block), 0);
 }
 
 function classifyMessages(messages = []) {
@@ -37,15 +53,15 @@ function classifyMessages(messages = []) {
   for (const message of messages) {
     for (const block of blocks(message?.content)) {
       if (block?.type === "thinking" || block?.type === "redacted_thinking") {
-        totals.thinking += estimateTokens(block);
+        totals.thinking += estimateBlockTokens(block);
       } else if (block?.type === "tool_use") {
         totals.toolCalls += 1;
-        totals.toolCallTokens += estimateTokens(block);
+        totals.toolCallTokens += estimateBlockTokens(block);
       } else if (block?.type === "tool_result") {
         totals.toolResults += 1;
-        totals.toolResultTokens += estimateTokens(block);
+        totals.toolResultTokens += estimateBlockTokens(block);
       } else {
-        const tokenCount = estimateTokens(block);
+        const tokenCount = estimateBlockTokens(block);
         if (message?.role === "assistant") totals.assistant += tokenCount;
         else if (message?.role === "user") totals.user += tokenCount;
         else totals.harness += tokenCount;
@@ -53,6 +69,34 @@ function classifyMessages(messages = []) {
     }
   }
   return totals;
+}
+
+export function normalizeBreakdownToActual(analysis, actualInputTokens) {
+  const actual = Number(actualInputTokens) || 0;
+  if (!analysis || actual <= 0) return analysis;
+  const estimated = analysis.breakdown?.reduce((sum, item) => sum + item.tokens, 0) || 0;
+  const breakdown = (analysis.breakdown || []).map((item) => ({ ...item, estimatedTokens: item.tokens }));
+  if (!estimated && !breakdown.length) {
+    breakdown.push({ key: "unclassified", label: "Unclassified input", tokens: actual, estimatedTokens: 0 });
+  }
+  if (estimated > 0 && breakdown.length) {
+    let allocated = 0;
+    let cumulative = 0;
+    for (const [index, item] of breakdown.entries()) {
+      cumulative += (item.estimatedTokens / estimated) * actual;
+      item.tokens = index === breakdown.length - 1
+        ? actual - allocated
+        : Math.max(0, Math.round(cumulative) - allocated);
+      allocated += item.tokens;
+    }
+  }
+  return {
+    ...analysis,
+    actualInputTokens: actual,
+    utilization: analysis.contextWindow ? actual / analysis.contextWindow : 0,
+    breakdownNormalized: estimated > 0,
+    breakdown,
+  };
 }
 
 export function analyzeRequest(body, contextWindow = 200_000) {
@@ -132,6 +176,13 @@ export function analyzeResponse(text, contentType = "") {
     if (event.message?.id) result.responseId = event.message.id;
     if (event.delta?.stop_reason) result.stopReason = event.delta.stop_reason;
     if (event.stop_reason) result.stopReason = event.stop_reason;
+    const providerError = event.error || (event.type === "error" ? event : undefined);
+    if (providerError) {
+      result.error = {
+        type: providerError.type === "error" ? providerError.error?.type : providerError.type,
+        message: providerError.message || providerError.error?.message || "Provider returned an error",
+      };
+    }
     if (event.delta?.text) output.push(event.delta.text);
     if (Array.isArray(event.content)) {
       for (const block of event.content) if (block?.text) output.push(block.text);

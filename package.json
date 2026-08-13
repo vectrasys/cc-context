@@ -1,0 +1,43 @@
+{
+  "name": "cc-context",
+  "version": "0.1.0",
+  "description": "A one-command Claude Code traffic proxy with live context analytics and portable reports.",
+  "type": "module",
+  "bin": {
+    "cc-context": "bin/cc-context.js"
+  },
+  "exports": "./src/index.js",
+  "files": [
+    "assets",
+    "bin",
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test",
+    "check": "node --check bin/cc-context.js && node --check src/*.js",
+    "prepublishOnly": "npm test && npm run check"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": [
+    "claude-code",
+    "anthropic",
+    "context-window",
+    "proxy",
+    "observability",
+    "llm",
+    "cli"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vectrasys/cc-context.git"
+  },
+  "bugs": {
+    "url": "https://github.com/vectrasys/cc-context/issues"
+  },
+  "homepage": "https://github.com/vectrasys/cc-context#readme",
+  "license": "MIT"
+}

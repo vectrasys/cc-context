@@ -75,7 +75,8 @@ export async function run(args = process.argv.slice(2)) {
       port: options.adminPort,
       host: options.host,
       store,
-      meta: { upstream: options.upstream, proxyOrigin: proxy.origin },
+      meta: { upstream: options.upstream, proxyOrigin: proxy.origin, analysisModel: options.analysisModel },
+      aiOptions: { upstream: options.upstream, claudeBin: options.claudeBin, claudeModel: options.analysisModel },
     });
   } catch (error) {
     await proxy.close();

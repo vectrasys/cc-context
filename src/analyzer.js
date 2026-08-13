@@ -1,3 +1,5 @@
+import { parseResponseBody } from "./protocol.js";
+
 function jsonSize(value) {
   try {
     return JSON.stringify(value).length;
@@ -12,7 +14,7 @@ export function estimateTokens(value) {
   return Math.max(0, Math.ceil(text.length / 4));
 }
 
-function blocks(content) {
+export function blocks(content) {
   if (typeof content === "string") return [{ type: "text", text: content }];
   return Array.isArray(content) ? content : content ? [content] : [];
 }
@@ -30,11 +32,9 @@ function classifyMessages(messages = []) {
     toolResults: 0,
     toolCallTokens: 0,
     toolResultTokens: 0,
+    harness: 0,
   };
   for (const message of messages) {
-    const tokenCount = contentTokens(message?.content);
-    if (message?.role === "assistant") totals.assistant += tokenCount;
-    else totals.user += tokenCount;
     for (const block of blocks(message?.content)) {
       if (block?.type === "thinking" || block?.type === "redacted_thinking") {
         totals.thinking += estimateTokens(block);
@@ -44,6 +44,11 @@ function classifyMessages(messages = []) {
       } else if (block?.type === "tool_result") {
         totals.toolResults += 1;
         totals.toolResultTokens += estimateTokens(block);
+      } else {
+        const tokenCount = estimateTokens(block);
+        if (message?.role === "assistant") totals.assistant += tokenCount;
+        else if (message?.role === "user") totals.user += tokenCount;
+        else totals.harness += tokenCount;
       }
     }
   }
@@ -85,8 +90,12 @@ export function analyzeRequest(body, contextWindow = 200_000) {
     breakdown: [
       { key: "system", label: "System", tokens: systemTokens },
       { key: "tools", label: "Tool definitions", tokens: toolDefinitionTokens },
-      { key: "user", label: "User & tool results", tokens: messageStats.user },
+      { key: "user", label: "User messages", tokens: messageStats.user },
+      { key: "harness", label: "Harness messages", tokens: messageStats.harness },
       { key: "assistant", label: "Assistant", tokens: messageStats.assistant },
+      { key: "tool-calls", label: "Tool calls", tokens: messageStats.toolCallTokens },
+      { key: "tool-results", label: "Tool results", tokens: messageStats.toolResultTokens },
+      { key: "thinking", label: "Thinking", tokens: messageStats.thinking },
     ].filter((item) => item.tokens > 0),
   };
 }
@@ -110,25 +119,9 @@ export function analyzeResponse(text, contentType = "") {
     eventCount: 0,
     outputPreview: "",
   };
-  const events = [];
-  if (contentType.includes("text/event-stream")) {
-    for (const line of text.split(/\r?\n/)) {
-      if (!line.startsWith("data:")) continue;
-      const data = line.slice(5).trim();
-      if (!data || data === "[DONE]") continue;
-      try {
-        events.push(JSON.parse(data));
-      } catch {
-        // A truncated capture can end inside an SSE event.
-      }
-    }
-  } else {
-    try {
-      events.push(JSON.parse(text));
-    } catch {
-      return result;
-    }
-  }
+  const parsed = parseResponseBody(text, contentType);
+  const events = parsed.events;
+  result.message = parsed.message;
 
   const output = [];
   for (const event of events) {
@@ -145,14 +138,21 @@ export function analyzeResponse(text, contentType = "") {
     }
   }
   result.outputPreview = output.join("").slice(0, 500);
+  if (!result.outputPreview && parsed.message?.content) {
+    result.outputPreview = parsed.message.content.filter((block) => block.type === "text").map((block) => block.text).join("").slice(0, 500);
+  }
+  if (parsed.message?.usage) mergeUsage(result.usage, parsed.message.usage);
+  result.stopReason ||= parsed.message?.stop_reason;
+  result.responseId ||= parsed.message?.id;
   return result;
 }
 
 export function buildSignals(request, response) {
-  const inputTokens = response?.usage?.input_tokens || request.estimatedInputTokens || 0;
+  const uncachedInput = response?.usage?.input_tokens || 0;
   const cacheRead = response?.usage?.cache_read_input_tokens || 0;
   const cacheCreated = response?.usage?.cache_creation_input_tokens || 0;
-  const cacheEligible = inputTokens + cacheRead + cacheCreated;
+  const inputTokens = uncachedInput + cacheRead + cacheCreated || request.estimatedInputTokens || 0;
+  const cacheEligible = inputTokens;
   const cacheHitRate = cacheEligible ? cacheRead / cacheEligible : 0;
   const signals = [
     {

@@ -1,4 +1,4 @@
-const VERSION = "0.1.0";
+const VERSION = "0.2.0";
 
 const HELP = `
 cc-context ${VERSION}
@@ -14,6 +14,8 @@ Options:
   -u, --upstream <url>      Real provider base URL (default: inherited
                             ANTHROPIC_BASE_URL or https://api.anthropic.com)
       --claude-bin <path>   Claude Code executable (default: claude)
+      --analysis-model <id> Claude model used when AI harness is Claude
+                            (default: claude-fable-5)
       --context-window <n>  Context window used for utilization estimates
                             (default: 200000)
       --max-requests <n>    Requests retained in memory (default: 250)
@@ -53,6 +55,7 @@ export function parseOptions(args = process.argv.slice(2), env = process.env) {
     host: "127.0.0.1",
     upstream: inheritedUpstream || "https://api.anthropic.com",
     claudeBin: env.CC_CONTEXT_CLAUDE_BIN || "claude",
+    analysisModel: env.CC_CONTEXT_ANALYSIS_MODEL || "claude-fable-5",
     contextWindow: 200_000,
     maxRequests: 250,
     captureLimit: 8 * 1024 * 1024,
@@ -85,6 +88,9 @@ export function parseOptions(args = process.argv.slice(2), env = process.env) {
       index += 1;
     } else if (arg === "--claude-bin") {
       options.claudeBin = readValue(args, index, arg);
+      index += 1;
+    } else if (arg === "--analysis-model") {
+      options.analysisModel = readValue(args, index, arg);
       index += 1;
     } else if (arg === "--context-window") {
       options.contextWindow = positiveInteger(readValue(args, index, arg), arg);

@@ -1,6 +1,6 @@
 {
   "name": "cc-context",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A one-command Claude Code traffic proxy with live context analytics and portable reports.",
   "type": "module",
   "bin": {
@@ -10,12 +10,14 @@
   "files": [
     "assets",
     "bin",
+    "scripts",
     "src",
     "README.md",
     "LICENSE"
   ],
   "scripts": {
     "test": "node --test",
+    "demo": "node scripts/demo.js",
     "check": "node --check bin/cc-context.js && node --check src/*.js",
     "prepublishOnly": "npm test && npm run check"
   },

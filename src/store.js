@@ -45,7 +45,9 @@ export class TrafficStore extends EventEmitter {
       (result, record) => {
         const usage = record.response?.analysis?.usage || {};
         const request = record.analysis?.request || {};
-        result.inputTokens += usage.input_tokens || request.estimatedInputTokens || 0;
+        result.inputTokens += request.actualInputTokens
+          || ((usage.input_tokens || 0) + (usage.cache_read_input_tokens || 0) + (usage.cache_creation_input_tokens || 0))
+          || request.estimatedInputTokens || 0;
         result.outputTokens += usage.output_tokens || 0;
         result.cacheReadTokens += usage.cache_read_input_tokens || 0;
         result.cacheCreationTokens += usage.cache_creation_input_tokens || 0;
@@ -67,8 +69,7 @@ export class TrafficStore extends EventEmitter {
       },
     );
     totals.averageDurationMs = totals.completed ? Math.round(totals.durationMs / totals.completed) : 0;
-    const cacheTotal = totals.inputTokens + totals.cacheReadTokens + totals.cacheCreationTokens;
-    totals.cacheHitRate = cacheTotal ? totals.cacheReadTokens / cacheTotal : 0;
+    totals.cacheHitRate = totals.inputTokens ? totals.cacheReadTokens / totals.inputTokens : 0;
     return totals;
   }
 

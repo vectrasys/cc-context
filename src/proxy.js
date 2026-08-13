@@ -1,6 +1,7 @@
 import http from "node:http";
 import https from "node:https";
 import { analyzeRequest, analyzeResponse, buildSignals, safeParseJson } from "./analyzer.js";
+import { buildTimeline, modelContextWindow } from "./context.js";
 
 const HOP_BY_HOP = new Set([
   "connection",
@@ -103,6 +104,13 @@ export async function startProxy({
           const responseBuffer = Buffer.concat(responseChunks);
           const responseAnalysis = analyzeResponse(responseBuffer.toString("utf8"), contentType);
           const requestAnalysis = store.get(record.id)?.analysis?.request || analyzeRequest(undefined, contextWindow);
+          const usage = responseAnalysis.usage || {};
+          const actualInputTokens = (usage.input_tokens || 0) + (usage.cache_read_input_tokens || 0) + (usage.cache_creation_input_tokens || 0);
+          if (actualInputTokens) {
+            requestAnalysis.actualInputTokens = actualInputTokens;
+            requestAnalysis.utilization = actualInputTokens / requestAnalysis.contextWindow;
+          }
+          const requestBody = store.get(record.id)?.request?.body;
           const completedAt = Date.now();
           store.update(record.id, {
             completedAt: new Date(completedAt).toISOString(),
@@ -119,6 +127,7 @@ export async function startProxy({
             analysis: {
               request: requestAnalysis,
               signals: buildSignals(requestAnalysis, responseAnalysis),
+              timeline: buildTimeline(requestBody, responseAnalysis.message),
             },
           });
         });
@@ -152,7 +161,7 @@ export async function startProxy({
       upstreamRequest.end();
       const requestBuffer = Buffer.concat(requestChunks);
       const body = safeParseJson(requestBuffer);
-      const requestAnalysis = analyzeRequest(body, contextWindow);
+      const requestAnalysis = analyzeRequest(body, modelContextWindow(body?.model, contextWindow));
       store.update(record.id, {
         requestBytes: requestCapture.total,
         request: {
@@ -162,7 +171,7 @@ export async function startProxy({
           text: body ? undefined : requestBuffer.toString("utf8"),
         },
         model: requestAnalysis.model,
-        analysis: { request: requestAnalysis },
+        analysis: { request: requestAnalysis, timeline: buildTimeline(body) },
       });
     });
     clientRequest.on("aborted", () => {

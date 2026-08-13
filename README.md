@@ -2,7 +2,7 @@
 
 See what Claude Code is carrying before the context window carries you.
 
-`cc-context` launches a local Anthropic-compatible proxy, points the system `claude` process at it, and opens a live dashboard for context composition, token usage, prompt caching, tool traffic, latency, and errors.
+`cc-context` launches a local Anthropic-compatible proxy, points the system `claude` process at it, and opens a live request inspector for messages, tool traffic, context composition, prompt caching, latency, errors, and optional AI review.
 
 ![cc-context live dashboard](assets/dashboard.png)
 
@@ -25,13 +25,31 @@ Claude Code requests are more than chat messages. System instructions, tool sche
 
 The dashboard highlights:
 
+- a conversation inspector for system prompts, user/assistant turns, thinking, tool calls, and tool results;
+- reconstructed assistant responses from Anthropic SSE streams;
 - estimated context composition by source;
+- a token-by-token context timeline with harness messages separated from dialogue;
 - authoritative input/output/cache usage returned by the provider;
 - static prompt and tool-schema overhead;
 - tool-call and tool-result pressure;
 - request latency, errors, stop reasons, and response IDs;
 - explainable green/yellow/red health signals;
-- live request detail without page refreshes.
+- live request detail without page refreshes;
+- on-demand AI analysis through the installed Codex or Claude CLI.
+
+## AI analysis
+
+Open any completed request, select **AI analysis**, choose the installed harness, and click **Analyze request**. cc-context evaluates five qualitative metrics adapted from the advanced wiretap workflow:
+
+- signal-to-noise ratio;
+- stale context pollution;
+- delegation ratio for expensive work;
+- response quality and degradation;
+- instruction clarity, conflicts, and redundancy.
+
+Analysis is explicit rather than automatic because it can consume model tokens. Progress streams into the dashboard, results are cached per request and harness, and completed findings are included in JSON, CSV, Markdown, and HTML exports. The analyzer runs against the real upstream directly, so its traffic is not captured recursively.
+
+![cc-context AI analysis](assets/ai-analysis.png)
 
 ## Usage
 
@@ -53,6 +71,9 @@ npx cc-context --no-launch
 
 # Persist reports when Claude exits
 npx cc-context --save .cc-context/reports
+
+# Pick the model used by the Claude analysis harness
+npx cc-context --analysis-model claude-fable-5
 ```
 
 Run `npx cc-context --help` for every option.
@@ -64,7 +85,7 @@ The dashboard exports four formats:
 - JSON — complete machine-readable session data;
 - CSV — one row per request for spreadsheets and notebooks;
 - Markdown — a compact review artifact for issues and pull requests;
-- HTML — a self-contained offline report with request details and health signals.
+- HTML — a self-contained offline report with responses, health signals, and AI findings.
 
 Captured request bodies can contain source code, prompts, file paths, and tool results. The proxy and dashboard bind to `127.0.0.1`, data stays in memory by default, and request headers are deliberately not recorded. Review exported files before sharing them.
 
@@ -93,7 +114,7 @@ cc-context proxy ───────► Anthropic or your configured gateway
     └── dashboard + exports on 127.0.0.1:4318
 ```
 
-The proxy preserves request and streaming response bytes while collecting a bounded in-memory copy for analysis. Captures are capped at 8 MB per side by default; forwarding continues even when analysis capture is truncated.
+The proxy preserves request and streaming response bytes while collecting a bounded in-memory copy for analysis. It reconstructs the streamed message into typed content blocks without delaying the client. Captures are capped at 8 MB per side by default; forwarding continues even when analysis capture is truncated.
 
 ## Programmatic API
 
@@ -112,6 +133,7 @@ const admin = await startAdmin({ port: 4318, store, meta: { upstream: "https://a
 ```bash
 npm test
 npm run check
+npm run demo
 npm pack --dry-run
 ```
 
@@ -120,7 +142,8 @@ Node.js 20 or newer is required. The runtime has zero third-party dependencies.
 ## Scope and limitations
 
 - Token counts shown before a response are estimates; provider-reported usage replaces them when available.
-- The default context-window estimate is 200,000 tokens and can be changed with `--context-window`.
+- Known 1M-context model IDs are detected automatically; unknown models conservatively use 200,000 tokens. The fallback can be changed with `--context-window`.
+- AI analysis requires the selected `codex` or `claude` executable to be installed and authenticated.
 - Only traffic sent through `ANTHROPIC_BASE_URL` is visible. Unrelated Claude Code telemetry is intentionally outside scope.
 - Bedrock and Vertex provider modes use different base URL variables and are not yet wrapped automatically.
 
